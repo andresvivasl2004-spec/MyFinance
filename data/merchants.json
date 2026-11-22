@@ -1,0 +1,45 @@
+{
+  "categories": {
+    "Groceries": [
+      "lidl", "mercadona", "carrefour", "alcampo", "aldi", "consum", "eroski", "hipercor",
+      "supermercado dia", " dia ", "simply", "fruteria", "obrador", "primaprix"
+    ],
+    "Dining & Food": [
+      "mcdonald", "burger king", "telepizza", "dominos", "just eat", "glovo", "uber eats",
+      "deliveroo", "pizza", "crispy chicken"
+    ],
+    "Transport and Gasoline": [
+      "renfe", "cabify", "blablacar", "ouigo", "iryo", "alsa", "voltio", "uber", "repsol",
+      "cepsa", "galp"
+    ],
+    "Health and Personal Care": ["farmacia", "clinica", "sanitas", "adeslas", "dentista", "optica"],
+    "Pet": ["veterinario", "centro veterinario"],
+    "Gym": ["gym", "vivagym", "basic-fit", "altafit", "mcfit"],
+    "Entertainment": [
+      "spotify", "netflix", "hbo", "disney", "youtube", "steam", "cines", "kinepolis",
+      "claude.ai", "media markt protect"
+    ],
+    "Shopping": [
+      "amazon", "ikea", "leroy merlin", "zara", "mango", "primark", "fnac", "flying tiger",
+      "game ", "casa del libro", "filx"
+    ],
+    "Education": ["universidad"],
+    "Electricity": ["endesa", "iberdrola"],
+    "Natural Gas": ["naturgy"],
+    "Phone": ["vodafone", "movistar", "orange"],
+    "Water": ["agua"],
+    "Social & Gifts": ["floristeria", "cumple", "cumpleanos", "cumpleaños", "regalo"],
+    "Income": ["nomina", "salary", "recibido"],
+    "Interest": ["periodo", "interest income"],
+    "Self-transfer": ["myinv", "myinvestor"],
+    "Investments": ["index fund", "index etf"]
+  },
+  "grocery_shops": {
+    "LIDL": ["LIDL"],
+    "Mercadona": ["MERCADONA"],
+    "Alcampo": ["ALCAMPO"],
+    "Simply": ["SIMPLY"],
+    "Fruteria": ["FRUTERIA", "FRUTAS"],
+    "Obrador": ["OBRADOR"]
+  }
+}

@@ -10,30 +10,10 @@ import sys
 import argparse
 import pandas as pd
 from pathlib import Path
-from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from finance.auto_parser import parse_amount
+from finance.auto_parser import parse_amount, parse_date
 from finance.storage import save_to_global, GLOBAL_FILE
-
-# Date formats tried automatically
-DATE_FORMATS = [
-    "%d-%m-%y",    # 28-04-26
-    "%d-%m-%Y",    # 28-04-2026
-    "%d/%m/%Y",    # 28/04/2026
-    "%d/%m/%y",    # 28/04/26
-    "%Y-%m-%d",    # 2026-04-28
-]
-
-def parse_date(raw) -> str | None:
-    s = str(raw).strip().split(" ")[0]  # drop the time part, if any
-    for fmt in DATE_FORMATS:
-        try:
-            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-    return None
-
 
 def _read_file(path: str) -> pd.DataFrame:
     if str(path).lower().endswith(".csv"):

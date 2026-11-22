@@ -15,8 +15,9 @@ import json
 from pathlib import Path
 
 from .jsonfile import read_json
+from .paths import DATA_DIR
 
-CLASSIFICATION_FILE = Path(__file__).resolve().parent.parent / "data" / "investment_classification.json"
+CLASSIFICATION_FILE = DATA_DIR / "investment_classification.json"
 
 ASSET_CLASSES  = ["Equity", "Fixed income", "Commodities", "Unspecified"]
 INTEREST_TYPES = ["Fixed", "Variable"]

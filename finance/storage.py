@@ -32,8 +32,10 @@ from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
+from .paths import HOME
+
 # Absolute, so the app finds the same file whatever folder it is started from.
-GLOBAL_FILE = str(Path(__file__).resolve().parent.parent / "gastos_global.xlsx")
+GLOBAL_FILE = str(HOME / "gastos_global.xlsx")
 SHEET_NAME  = "Transactions"
 COLUMNS     = ["Date", "Amount", "Description", "Category", "Source"]
 

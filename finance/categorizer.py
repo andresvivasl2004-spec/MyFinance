@@ -12,8 +12,7 @@ Supported banks
 
 Adding a new bank
 -----------------
-  Add a new entry to BANK_PARSERS and implement a reader if the format differs.
-  Everything else (categorisation, output, CLI) is shared.
+  Add an entry to "banks" in data/bank_formats.json.
 
 Usage (command line)
 --------------------
@@ -40,97 +39,36 @@ import pandas as pd
 from pathlib import Path
 from datetime import datetime
 
-from . import private_data
+from . import config, private_data
 from .auto_parser import parse_amount
 from .jsonfile import read_json
+from .paths import DATA_DIR
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# BANK-SPECIFIC DESCRIPTION BUILDERS
+# BANK FORMATS  (data/bank_formats.json)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_CARD_NUMBER_RE = re.compile(r"^\d{16}\s*")
+BANK_PARSERS: dict = config.bank_formats()["banks"]
 
-def _bbva_description(row: pd.Series) -> str:
+
+def _describe(rule: dict, row: pd.Series) -> str:
     """
-    For card payments: use Observaciones (strip the 16-digit card number prefix).
-    For Bizum / transfers / other: combine Concepto + Movimiento.
-    Examples:
-        "Pago con tarjeta" + obs "4188...VOLTIO"       → "VOLTIO"
-        "Bizum"            + mov "Recibido: vet"        → "Bizum: Recibido: vet"
-        "Transferencia"    + mov "MYINV"               → "Transferencia: MYINV"
+    Build a description as a bank's "description" rule says: join the columns,
+    unless instead_when applies, which takes the first non-empty column of "use"
+    with "remove" taken out of it.
     """
-    concepto   = str(row.get("Concepto",       "")).strip()
-    movimiento = str(row.get("Movimiento",     "")).strip()
-    obs        = str(row.get("Observaciones",  "")).strip()
+    def cell(name):
+        text = str(row.get(name, "")).strip()
+        return "" if text.lower() == "nan" else text
 
-    if movimiento.lower() in ("pago con tarjeta", "nan", ""):
-        obs_clean = _CARD_NUMBER_RE.sub("", obs).strip()
-        return obs_clean if obs_clean and obs_clean.lower() != "nan" else concepto
-    else:
-        if concepto.lower() == "nan":
-            return movimiento
-        return f"{concepto}: {movimiento}"
-
-
-def _myinvestor_description(row: pd.Series) -> str:
-    return str(row.get("Movimiento", "")).strip()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# BANK PARSER REGISTRY
-# ─────────────────────────────────────────────────────────────────────────────
-# Keys:
-#   file_type   — "excel" or "csv"
-#   skip_rows   — rows to skip before the header row
-#   sep         — CSV separator (csv only)
-#   encoding    — file encoding (csv only)
-#   col_date    — column name for the transaction date
-#   col_amount  — column name for the amount
-#   date_format — strptime format string
-#   parse_desc  — callable(row) → str  (builds the description field)
-
-BANK_PARSERS: dict = {
-
-    # ── BBVA ──────────────────────────────────────────────────────────────────
-    # Export: Excel (.xlsx) — "Informe BBVA" sheet
-    # Structure:
-    #   row 0 → "Últimos movimientos"  (title)
-    #   row 1 → "Fecha de generación del informe: ..."
-    #   row 2 → empty
-    #   row 3 → empty
-    #   row 4 → column headers  ← skiprows=4 lands here
-    #   row 5+ → data
-    "bbva": {
-        "label":        "BBVA",
-        "file_type":    "excel",
-        "skip_rows":    4,
-        "col_date":     "Fecha",
-        "col_amount":   "Importe",
-        "date_format":  "%d/%m/%Y",
-        "parse_desc":   _bbva_description,
-    },
-
-    # ── MyInvestor ────────────────────────────────────────────────────────────
-    # Export: CSV (.csv) — tab-separated
-    # Structure:
-    #   row 0 → "Movimientos"  (title)
-    #   row 1 → empty
-    #   row 2 → column headers  ← skiprows=2 lands here
-    #   row 3+ → data
-    # Amount format: "-123.45€"  or  "1,000.00€"
-    "myinvestor": {
-        "label":        "MyInvestor",
-        "file_type":    "csv",
-        "skip_rows":    2,
-        "sep":          "\t",
-        "encoding":     "utf-8-sig",
-        "col_date":     "Fecha Operaci\u00f3n",   # "Fecha Operación"
-        "col_amount":   "Importe",
-        "date_format":  "%d/%m/%Y",
-        "parse_desc":   _myinvestor_description,
-    },
-}
+    special = rule.get("instead_when")
+    if special and cell(special["column"]).lower() in special["is"]:
+        pattern = special.get("remove")
+        texts = (re.sub(pattern, "", cell(c)).strip() if pattern else cell(c)
+                 for c in special["use"])
+        return next((t for t in texts if t), "")
+    return rule.get("separator", " ").join(t for t in map(cell, rule["join"]) if t)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -163,130 +101,22 @@ CATEGORIES = [
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# BUILT-IN MERCHANT MAP  (keyword → category, all lowercase)
+# BUILT-IN MERCHANT MAP  (data/merchants.json; keyword → category, lowercase)
 # ─────────────────────────────────────────────────────────────────────────────
+# "transfer received" is left out of Self-transfer on purpose: it's too generic
+# and matched real incoming salary. Transfers between your own accounts are
+# recognised by their two halves instead, see self_transfer.py.
 
 BASE_MERCHANTS: dict[str, str] = {
-    # Groceries
-    "lidl":                  "Groceries",
-    "mercadona":             "Groceries",
-    "carrefour":             "Groceries",
-    "alcampo":               "Groceries",
-    "aldi":                  "Groceries",
-    "consum":                "Groceries",
-    "eroski":                "Groceries",
-    "hipercor":              "Groceries",
-    "supermercado dia":      "Groceries",     # avoid matching "media" — user can add 'dia' keyword manually
-    " dia ":                 "Groceries",     # catches "DIA 9434" etc. with surrounding spaces
-    "simply":                "Groceries",
-    "fruteria":              "Groceries",
-    "obrador":               "Groceries",
-    "primaprix":             "Groceries",
-    # Dining & Food
-    "mcdonald":              "Dining & Food",
-    "burger king":           "Dining & Food",
-    "telepizza":             "Dining & Food",
-    "dominos":               "Dining & Food",
-    "just eat":              "Dining & Food",
-    "glovo":                 "Dining & Food",
-    "uber eats":             "Dining & Food",
-    "deliveroo":             "Dining & Food",
-    "pizza":                 "Dining & Food",
-    "crispy chicken":        "Dining & Food",
-    # Transport
-    "renfe":                 "Transport and Gasoline",
-    "cabify":                "Transport and Gasoline",
-    "blablacar":             "Transport and Gasoline",
-    "ouigo":                 "Transport and Gasoline",
-    "iryo":                  "Transport and Gasoline",
-    "alsa":                  "Transport and Gasoline",
-    "voltio":                "Transport and Gasoline",
-    "uber":                  "Transport and Gasoline",
-    # Fuel — petrol stations. This is fuel for a vehicle, not the household
-    # gas supply: mapping them to the gas utility would file a fill-up as a
-    # home-energy bill and quietly inflate it.
-    "repsol":                "Transport and Gasoline",
-    "cepsa":                 "Transport and Gasoline",
-    "galp":                  "Transport and Gasoline",
-    # Health
-    "farmacia":              "Health and Personal Care",
-    "clinica":               "Health and Personal Care",
-    "sanitas":               "Health and Personal Care",
-    "adeslas":               "Health and Personal Care",
-    "dentista":              "Health and Personal Care",
-    "optica":                "Health and Personal Care",
-    #Pet
-    "veterinario":           "Pet",
-    "centro veterinario":    "Pet",
-    # Gym
-    "gym":                   "Gym",
-    "vivagym":               "Gym",
-    "basic-fit":             "Gym",
-    "altafit":               "Gym",
-    "mcfit":                 "Gym",
-    # Entertainment / Subscriptions
-    "spotify":               "Entertainment",
-    "netflix":               "Entertainment",
-    "hbo":                   "Entertainment",
-    "disney":                "Entertainment",
-    "youtube":               "Entertainment",
-    "steam":                 "Entertainment",
-    "cines":                 "Entertainment",
-    "kinepolis":             "Entertainment",
-    "claude.ai":             "Entertainment",   # AI subscription
-    "media markt protect":   "Entertainment",   # device insurance / tech
-    # Shopping
-    "amazon":                "Shopping",
-    "ikea":                  "Shopping",
-    "leroy merlin":          "Shopping",
-    "zara":                  "Shopping",
-    "mango":                 "Shopping",
-    "primark":               "Shopping",
-    "fnac":                  "Shopping",
-    "flying tiger":          "Shopping",
-    "game ":                 "Shopping",         # videogame shop
-    "casa del libro":        "Shopping",
-    "filx":                  "Shopping",         # online shop
-    # Education
-    "universidad":           "Education",
-    # Utilities
-    "endesa":                "Electricity",
-    "iberdrola":             "Electricity",
-    "naturgy":               "Natural Gas",
-    "vodafone":              "Phone",
-    "movistar":              "Phone",
-    "orange":                "Phone",
-    "agua":                  "Water",
-    # Social / Gifts
-    "floristeria":           "Social & Gifts",
-    "cumple":                "Social & Gifts",
-    "cumpleanos":            "Social & Gifts",
-    "cumpleaños":            "Social & Gifts",
-    "regalo":                "Social & Gifts",
-    # Income
-    "nomina":                "Income",
-    "salary":                "Income",
-    "recibido":              "Income",           # Bizum received (overridden by keyword below)
-    # Interest
-    "periodo":               "Interest",         # MyInvestor interest periods
-    "interest income":       "Interest",
-    # Self-transfers (between your own accounts)
-    "myinv":                 "Self-transfer",
-    "myinvestor":            "Self-transfer",
-    # NOTE: "transfer received" was removed on purpose — it's too generic and
-    # matched real incoming income/salary deposits, not just transfers
-    # between your own accounts. Incoming transfers now require manual
-    # categorization (or a specific learned keyword) instead of being
-    # auto-assumed to be Self-transfer.
-    # Investments
-    "index fund":            "Investments",
-    "index etf":             "Investments",
+    keyword: category
+    for category, keywords in config.merchants()["categories"].items()
+    for keyword in keywords
 }
 
 # Your own places and funds, kept out of the code — see private_data.py.
 BASE_MERCHANTS.update(private_data.load()["merchants"])
 
-KNOWN_MERCHANTS_FILE = Path(__file__).resolve().parent.parent / "data" / "known_merchants.json"
+KNOWN_MERCHANTS_FILE = DATA_DIR / "known_merchants.json"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -463,7 +293,7 @@ def _read_bank_file(path: Path, bank: str) -> list[dict]:
             continue
 
         # Description
-        description = cfg["parse_desc"](row).strip()
+        description = _describe(cfg["description"], row)
         if not description or description.lower() == "nan":
             continue
 

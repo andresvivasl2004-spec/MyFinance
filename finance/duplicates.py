@@ -14,8 +14,9 @@ import json
 from pathlib import Path
 
 from .jsonfile import read_json
+from .paths import DATA_DIR
 
-DISMISSED_FILE = Path(__file__).resolve().parent.parent / "data" / "dismissed_duplicates.json"
+DISMISSED_FILE = DATA_DIR / "dismissed_duplicates.json"
 
 
 def load_dismissed() -> set[tuple]:

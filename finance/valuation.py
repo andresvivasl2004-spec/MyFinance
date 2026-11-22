@@ -38,7 +38,9 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 
-VALUES_FILE = Path(__file__).resolve().parent.parent / "data" / "fund_values.json"
+from .paths import DATA_DIR
+
+VALUES_FILE = DATA_DIR / "fund_values.json"
 
 
 # ── Snapshot storage ──────────────────────────────────────────────────────────

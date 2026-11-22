@@ -9,8 +9,9 @@ import json
 from pathlib import Path
 
 from .jsonfile import read_json
+from .paths import DATA_DIR
 
-CATEGORIES_FILE = Path(__file__).resolve().parent.parent / "data" / "categories.json"
+CATEGORIES_FILE = DATA_DIR / "categories.json"
 
 DEFAULT_CATEGORIES = [
     "Groceries",

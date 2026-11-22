@@ -26,8 +26,9 @@ import json
 from pathlib import Path
 
 from . import dates
+from .paths import DATA_DIR
 
-EXCLUSIONS_FILE = Path(__file__).resolve().parent.parent / "data" / "excluded_months.json"
+EXCLUSIONS_FILE = DATA_DIR / "excluded_months.json"
 
 
 def load_exclusions() -> set[str]:

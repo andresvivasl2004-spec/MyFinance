@@ -21,8 +21,9 @@ from pathlib import Path
 
 from . import dates
 from .jsonfile import read_json, write_json
+from .paths import DATA_DIR
 
-BALANCES_FILE = Path(__file__).resolve().parent.parent / "data" / "bank_balances.json"
+BALANCES_FILE = DATA_DIR / "bank_balances.json"
 
 # How far apart the two sides of one movement may be dated: card payments and
 # transfers often post a few days later in one place than in the other.

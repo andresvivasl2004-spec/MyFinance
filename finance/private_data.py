@@ -11,8 +11,9 @@ from functools import lru_cache
 from pathlib import Path
 
 from .jsonfile import read_json
+from .paths import DATA_DIR
 
-PRIVATE_FILE = Path(__file__).resolve().parent.parent / "data" / "private_data.json"
+PRIVATE_FILE = DATA_DIR / "private_data.json"
 
 
 @lru_cache(maxsize=1)

@@ -9,19 +9,13 @@ import numpy as np
 from collections import defaultdict, Counter
 from datetime import datetime
 
-from . import dates, private_data
+from . import config, dates, private_data
 from .investments import get_classification
 
 
 # ── Grocery merchant detection ────────────────────────────────────────────────
-GROCERY_MERCHANTS = {
-    "LIDL":      ["LIDL"],
-    "Mercadona": ["MERCADONA"],
-    "Alcampo":   ["ALCAMPO"],
-    "Simply":    ["SIMPLY"],
-    "Fruteria":  ["FRUTERIA", "FRUTAS"],
-    "Obrador":   ["OBRADOR"],
-}
+GROCERY_MERCHANTS = {shop: list(keywords)
+                     for shop, keywords in config.merchants()["grocery_shops"].items()}
 
 for _name, _keywords in private_data.load()["grocery_keywords"].items():
     GROCERY_MERCHANTS.setdefault(_name, []).extend(_keywords)

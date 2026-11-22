@@ -20,32 +20,18 @@ import pandas as pd
 from pathlib import Path
 from datetime import datetime
 
-# ── Spanish month abbreviations, as used in Trade Republic-style PDF
-#    statements ("18 mar 2025", "08 sept 2026") ──────────────────────────────
-_MESES_ES = {
-    "ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6,
-    "jul": 7, "ago": 8, "sept": 9, "sep": 9, "oct": 10, "nov": 11, "dic": 12,
-}
+from . import config
 
+# Date formats, column words and the PDF layout all come from
+# data/bank_formats.json, so a new bank or language needs no code.
+_DETECTION = config.bank_formats()["detection"]
+_PDF = config.bank_formats()["pdf"]
 
-# ── Date format candidates ─────────────────────────────────────────────────────
-DATE_FORMATS = [
-    "%Y-%m-%d",   # 2026-04-28  (standard — try first)
-    "%d-%m-%y",   # 28-04-26
-    "%d-%m-%Y",   # 28-04-2026
-    "%d/%m/%Y",   # 28/04/2026
-    "%d/%m/%y",   # 28/04/26
-    "%m/%d/%Y",   # 04/28/2026
-    "%d.%m.%Y",   # 28.04.2026
-]
-
-# ── Column-role keyword hints ──────────────────────────────────────────────────
-DATE_KW   = {"date", "fecha", "f.valor", "f.operacion", "valor", "operac", "booking"}
-AMOUNT_KW = {"amount", "importe", "monto", "cantidad", "cargo", "betrag", "montant"}
-DESC_KW   = {"description", "concepto", "movimiento", "detalle", "observ",
-             "detail", "reason", "narrative", "reference", "text", "memo"}
-SKIP_KW   = {"saldo", "balance", "disponible", "currency", "divisa",
-             "unnamed", "moneda", "cuenta", "account"}
+DATE_FORMATS = _DETECTION["date_formats"]
+DATE_KW      = set(_DETECTION["date_words"])
+AMOUNT_KW    = set(_DETECTION["amount_words"])
+DESC_KW      = set(_DETECTION["description_words"])
+SKIP_KW      = set(_DETECTION["ignore_words"])
 
 
 # ── Low-level parsers ──────────────────────────────────────────────────────────
@@ -196,20 +182,15 @@ def _read_excel(path: str, skiprows: int) -> pd.DataFrame | None:
 # A bank statement laid out differently will need its own reader — this one
 # is not a generic PDF-table parser.
 
-_PDF_FOOTER_TOP = 755.0            # Trade Republic repeats its footer here on every page
-_PDF_STOP_WORDS = {"RESUMEN", "NOTAS", "CONFIRMACIÓN"}   # closing sections to cut off
+_PDF_FOOTER_TOP = _PDF["footer_top"]   # Trade Republic repeats its footer here on every page
+_PDF_STOP_WORDS = set(_PDF["stop_words"])   # closing sections to cut off
 _PDF_DAY_RE     = re.compile(r"^\d{1,2}$")
 _PDF_DATE_RE    = re.compile(r"(\d{1,2})\s+([a-zé]+)\s+(\d{4})", re.I)
 
 
 def _pdf_col(x0: float) -> str:
     """Which column a word belongs to, by its left edge (x0) on the page."""
-    if x0 < 100:  return "date"
-    if x0 < 155:  return "type"
-    if x0 < 405:  return "desc"
-    if x0 < 427:  return "in"        # ENTRADA DE DINERO
-    if x0 < 465:  return "out"       # SALIDA DE DINERO
-    return "balance"
+    return next((name for name, edge in _PDF["columns"] if x0 < edge), "balance")
 
 
 def _pdf_amount(s: str) -> float | None:
@@ -279,7 +260,7 @@ def _read_pdf(path: str) -> pd.DataFrame | None:
                 if not m:
                     continue
                 day, mon_txt, year = m.groups()
-                mon = _MESES_ES.get(mon_txt.lower())
+                mon = _PDF["months"].get(mon_txt.lower())
                 if not mon:
                     continue
 

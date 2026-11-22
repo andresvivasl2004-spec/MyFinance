@@ -1,0 +1,68 @@
+{
+  "banks": {
+    "bbva": {
+      "label": "BBVA",
+      "file_type": "excel",
+      "skip_rows": 4,
+      "col_date": "Fecha",
+      "col_amount": "Importe",
+      "date_format": "%d/%m/%Y",
+      "description": {
+        "join": ["Concepto", "Movimiento"],
+        "separator": ": ",
+        "instead_when": {
+          "column": "Movimiento",
+          "is": ["pago con tarjeta", ""],
+          "use": ["Observaciones", "Concepto"],
+          "remove": "^\\d{16}\\s*"
+        }
+      }
+    },
+    "myinvestor": {
+      "label": "MyInvestor",
+      "file_type": "csv",
+      "skip_rows": 2,
+      "sep": "\t",
+      "encoding": "utf-8-sig",
+      "col_date": "Fecha Operación",
+      "col_amount": "Importe",
+      "date_format": "%d/%m/%Y",
+      "description": {
+        "join": ["Movimiento"]
+      }
+    }
+  },
+  "detection": {
+    "date_formats": ["%Y-%m-%d", "%d-%m-%y", "%d-%m-%Y", "%d/%m/%Y", "%d/%m/%y", "%m/%d/%Y", "%d.%m.%Y"],
+    "date_words": ["date", "fecha", "f.valor", "f.operacion", "valor", "operac", "booking"],
+    "amount_words": ["amount", "importe", "monto", "cantidad", "cargo", "betrag", "montant"],
+    "description_words": [
+      "description", "concepto", "movimiento", "detalle", "observ", "detail", "reason",
+      "narrative", "reference", "text", "memo"
+    ],
+    "ignore_words": [
+      "saldo", "balance", "disponible", "currency", "divisa", "unnamed", "moneda", "cuenta",
+      "account"
+    ]
+  },
+  "pdf": {
+    "months": {
+      "ene": 1,
+      "feb": 2,
+      "mar": 3,
+      "abr": 4,
+      "may": 5,
+      "jun": 6,
+      "jul": 7,
+      "ago": 8,
+      "sept": 9,
+      "sep": 9,
+      "oct": 10,
+      "nov": 11,
+      "dic": 12
+    },
+    "columns": [["date", 100], ["type", 155], ["desc", 405], ["in", 427], ["out", 465]],
+    "footer_top": 755.0,
+    "stop_words": ["RESUMEN", "NOTAS", "CONFIRMACIÓN"]
+  }
+}

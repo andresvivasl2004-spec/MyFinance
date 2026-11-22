@@ -17,7 +17,7 @@ outlier-month detection.
 - **Learning categoriser** — known merchants are categorised instantly;
   unknown ones are asked about once and remembered from then on.
 - **Self-transfer handling** — transfers between your own accounts are
-  recognised and kept out of spending and income entirely. They are also
+  recognised by pairing their two halves, shown for review, and kept out of spending and income entirely. They are also
   excluded from the day-by-day calendar, because the two legs of one transfer
   often settle on different days and would otherwise look like a large
   unexplained outflow followed by an inflow.
@@ -57,35 +57,34 @@ outlier-month detection.
 
 ```
 .
-├── app.py                   # Streamlit dashboard (entry point)
+├── app.py                   # Page, sidebar and tabs (entry point)
+├── demo.py                  # The same app with made-up data
 ├── analysis.ipynb           # Notebook workflow (categorise → review → analyse)
-├── finance/                 # Core library
+├── tabs/                    # One file per tab, each with a render(ctx)
+│   ├── common.py            # Loading, caching and the context every tab gets
+│   ├── home.py              # Where you stand and what is worth a look
+│   └── add_month.py, analysis.py, investments.py, net_worth.py,
+│       calendar.py, anomalies.py, fix_categories.py, categories.py, theme.py
+├── finance/                 # Core library, no screens
+│   ├── paths.py, config.py  # Where data lives; the editable files
 │   ├── auto_parser.py       # Detects file structure of any bank export
 │   ├── categorizer.py       # Interactive/auto transaction categoriser
-│   ├── categories.py        # Persistent category list (data/categories.json)
-│   ├── self_transfer.py     # Reciprocal cross-account transfer matching
-│   ├── valuation.py         # Fund valuations and returns
-│   ├── forecast.py          # Cash runway
-│   ├── reconcile.py         # Compares the app's cash with your real balances
-│   ├── subscriptions.py     # Recurring charges and price rises
-│   ├── compare.py           # Spending between two periods
-│   ├── exclusions.py        # Months left out of the averages
-│   ├── banklink.py          # Optional bank sync
-│   ├── private_data.py      # Loads your funds and merchants from data/
-│   ├── storage.py           # Global Excel file: append, dedupe, load
+│   ├── self_transfer.py     # Pairs the two halves of a transfer
+│   ├── storage.py           # Global Excel file: append, dedupe, load, backups
 │   ├── processor.py         # Aggregates transactions into monthly stats
-│   ├── investments.py       # Per-fund asset-class overrides
-│   ├── duplicates.py        # Dismissed duplicate bookkeeping
-│   ├── anomaly.py           # IQR-based anomalous month detection
-│   ├── charts.py            # Matplotlib figures (static, used by the notebook)
-│   ├── interactive.py       # Vega-Lite charts (interactive, used by the app)
-│   └── style.py             # Dark theme / colour palette
-├── scripts/
-│   └── import_excel.py      # CLI: import an already-categorised Excel file
+│   ├── overview.py          # What the home screen says
+│   ├── reconcile.py         # Compares the app's cash with your real balances
+│   ├── forecast.py, subscriptions.py, compare.py, exclusions.py, anomaly.py
+│   ├── valuation.py, investments.py   # Fund values, returns and classes
+│   ├── demo.py              # The made-up household
+│   └── charts.py, interactive.py, style.py
+├── scripts/import_excel.py  # CLI: import an already-categorised file
+├── tests/                   # python -m unittest
 └── data/
+    ├── merchants.json                # Edit me: which shop is which category
+    ├── bank_formats.json             # Edit me: how bank files look
     ├── categories.json               # Editable category list
-    ├── private_data.example.json     # Template for your funds and merchants
-    └── known_merchants.example.json  # Empty template; the real one is ignored
+    └── *.example.json                # Templates for your private files
 ```
 
 ### Your data stays yours
@@ -100,6 +99,17 @@ The funds you hold and the places you shop go in `data/private_data.json`,
 which is ignored too. Copy `data/private_data.example.json` to that name and
 fill in your own; the app also runs without it.
 
+## Try it first
+
+```bash
+pip install -r requirements.txt
+streamlit run demo.py
+```
+
+Opens the whole app with a made-up household. It runs in a temporary folder
+that is deleted when you stop it, so click anything. The sidebar has a sample
+bank file to try the import with.
+
 ## Setup
 
 ```bash
@@ -108,18 +118,20 @@ streamlit run app.py
 ```
 
 Then, in the app:
-1. **Add New Month** — upload a bank export; confirm the auto-detected
+1. **Home** — where you stand, how the month compares with usual, and what is
+   worth a look.
+2. **Add New Month** — upload a bank export; confirm the auto-detected
    columns; categorise any unrecognised transactions; save.
-2. **Expense Analysis** — monthly totals, category breakdowns and six
+3. **Expense Analysis** — monthly totals, category breakdowns and six
    interactive charts for any date range.
-3. **Investments** — allocation by fund, account and asset class, and how the
+4. **Investments** — allocation by fund, account and asset class, and how the
    mix has changed over time.
-4. **Net Worth** — cash vs invested, month by month, across your whole history.
-5. **Calendar** — a month grid of daily net movement, click any day for detail.
-6. **Anomalies** — which months were unusually high or low, what your average
+5. **Net Worth** — cash vs invested, month by month, across your whole history.
+6. **Calendar** — a month grid of daily net movement, click any day for detail.
+7. **Anomalies** — which months were unusually high or low, what your average
    looks like once they're excluded, and possible duplicate transactions.
-7. **Fix Categories** — correct the category of saved transactions.
-8. **Categories** — add, remove, or reset the category list, and restore backups.
+8. **Fix Categories** — correct the category of saved transactions.
+9. **Categories** — add, remove, or reset the category list, and restore backups.
 
 ## Notebook workflow (alternative to the app)
 
@@ -138,8 +150,22 @@ and merchant text — that's the banks' data format, not the app's language,
 so those specific strings are intentionally left as-is in `categorizer.py`.
 
 Any other bank's export can still be used via the Streamlit app's **Add New
-Month** tab, since `auto_parser.py` detects column roles heuristically
-rather than requiring bank-specific configuration.
+Month** tab, which detects column roles rather than requiring configuration.
+
+## Make it yours
+
+Two files in `data/` hold everything specific to a country or a bank. Edit them
+in any text editor and restart the app; a mistake is reported with its line.
+
+- **`merchants.json`** — keywords under the category they belong to. Keywords
+  match whole words; one written with spaces around it, like `" dia "`, matches
+  exactly as written. `grocery_shops` names the shops in the grocery chart.
+- **`bank_formats.json`** — `banks` are the formats for the command-line
+  importer, `detection` the date formats and column words the app recognises,
+  and `pdf` the layout of PDF statements. To support another language, add its
+  words to `detection`.
+
+Places that say something about you go in `data/private_data.json` instead.
 
 ## CLI tools
 

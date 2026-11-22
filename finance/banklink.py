@@ -43,17 +43,19 @@ import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .paths import DATA_DIR
+
 BASE = "https://bankaccountdata.gocardless.com/api/v2"
 
 # Your own API keys live here, outside the code. The file is a small JSON:
 #     {"secret_id": "...", "secret_key": "..."}
 # Environment variables GOCARDLESS_SECRET_ID / GOCARDLESS_SECRET_KEY take
 # precedence if set, which is the tidier option on a shared machine.
-SECRETS_FILE = Path(__file__).resolve().parent.parent / "data" / "gocardless_secrets.json"
+SECRETS_FILE = DATA_DIR / "gocardless_secrets.json"
 
 # Which banks are linked, and the tokens that came back. Also outside the code,
 # and also not something to commit.
-LINKS_FILE = Path(__file__).resolve().parent.parent / "data" / "bank_links.json"
+LINKS_FILE = DATA_DIR / "bank_links.json"
 
 # How much history to ask the bank for on a first link. Most banks cap this at
 # 90 days whatever you ask for; the app's duplicate detection means asking for
