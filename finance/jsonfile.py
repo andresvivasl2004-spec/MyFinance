@@ -1,11 +1,13 @@
 """
-jsonfile.py — Read a settings file without letting a damaged one stop the app.
+jsonfile.py — Read and write settings files safely: a damaged one never stops the
+app, and a save never leaves half a file.
 
 A file that can't be read is copied to <name>.corrupt first, so falling back to
 the defaults (and saving over it later) never destroys what was in it.
 """
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -26,3 +28,12 @@ def read_json(path: Path, default):
     except OSError:
         pass
     return default
+
+
+def write_json(path: Path, data) -> None:
+    """Write beside the file and swap it in, so a crash can't leave half a file."""
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                   encoding="utf-8")
+    os.replace(tmp, path)

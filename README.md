@@ -37,6 +37,8 @@ outlier-month detection.
   entry to isolate a series, drag to zoom.
 - **Spending calendar** — a month grid showing the net movement of every day,
   with a click-through to that day's transactions.
+- **Bank balance check** — type your real balances and the app says whether it
+  agrees, when a difference appeared, and which transactions would explain it.
 - **Cash forecast** — how long the cash on hand lasts at your current rate of
   spending, with an uncertainty band and no invented income.
 - **Portfolio value and returns** — record what each fund is worth and see the
@@ -64,6 +66,7 @@ outlier-month detection.
 │   ├── self_transfer.py     # Reciprocal cross-account transfer matching
 │   ├── valuation.py         # Fund valuations and returns
 │   ├── forecast.py          # Cash runway
+│   ├── reconcile.py         # Compares the app's cash with your real balances
 │   ├── subscriptions.py     # Recurring charges and price rises
 │   ├── compare.py           # Spending between two periods
 │   ├── exclusions.py        # Months left out of the averages

@@ -3,7 +3,7 @@ app.py — Streamlit personal finance dashboard.
 Run with:  streamlit run app.py
 """
 
-import sys, tempfile, io, json
+import sys, tempfile, io, json, itertools
 import calendar as pycalendar
 from datetime import date, timedelta
 import numpy as np
@@ -51,8 +51,10 @@ from finance.interactive import (
     forecast_chart, comparison_chart, ALL_PANELS,
 )
 import finance.forecast as fc
+from finance.dates import data_as_of
 from finance.exclusions import (load_exclusions, save_exclusions, exclusions_key,
                         suspect_months)
+import finance.reconcile as rec
 import finance.subscriptions as subs_mod
 import finance.compare as cmp_mod
 from finance.style       import apply_dark_theme
@@ -585,6 +587,92 @@ def _forecast_section(filtered_data, data_key, timeline):
                 ]).style.format({"Amount (€)": "€{:,.2f}"}),
                 hide_index=True, width="stretch",
             )
+
+
+# ── Check against the bank ────────────────────────────────────────────────────
+# Takes every account's rows, not the sidebar's selection: a transfer's other
+# half may be in an account that isn't ticked.
+@st.fragment
+def _balance_check_section(all_rows):
+    as_of = data_as_of(all_rows)
+    accounts = sorted({r[4] for r in all_rows})
+
+    day = st.date_input("Balance at the end of", value=as_of, max_value=as_of, key="rec_day",
+                        help="Use a day you can see the balance for. It can't be later than "
+                             "your last imported transaction.")
+    saved = rec.load_balances()
+    with st.form("rec_form", border=False):
+        typed = {}
+        for col, a in zip(itertools.cycle(st.columns(min(len(accounts), 3))), accounts):
+            # The day is in the key so that another day starts from its own values.
+            typed[a] = col.number_input(
+                f"{a} (€)", value=saved.get(a, {}).get(day.isoformat()), step=0.01,
+                format="%.2f", placeholder="Not checked", key=f"rec_{day}_{a}",
+                help="Cash only, without your funds. Leave blank to skip this account.")
+            col.caption(f"App says €{rec.balance_on(all_rows, a, day):,.2f}")
+        if st.form_submit_button("💾 Save balances"):
+            values = {a: v for a, v in typed.items() if v is not None}
+            if values:
+                rec.save_balances(day, values)
+                saved = rec.load_balances()
+                st.toast("Balances saved")
+            else:
+                st.warning("Type at least one balance first.")
+
+    results = {a: checks for a, checks in rec.check_all(all_rows, saved).items() if a in accounts}
+    if not results:
+        st.info("No balances recorded yet. Type what your bank showed on that day, and "
+                "the app will tell you whether it agrees.")
+        return
+
+    for account, checks in results.items():
+        last = rec.latest(checks)
+        if last is None:
+            continue
+        diff, step = abs(last["diff"]), abs(last["step"])
+        when, since = f'{last["date"]:%d %b %Y}', last["since"] and f'{last["since"]:%d %b %Y}'
+        off = (f"missing €{diff:,.2f}" if last["diff"] > 0
+               else f"showing €{diff:,.2f} too much")
+        if last["status"] == "match":
+            st.success(f"**{account}** matches your bank on {when}.")
+        elif last["status"] == "same":
+            st.info(f"**{account}** is €{diff:,.2f} off on {when}, the same as on {since}. "
+                    "Nothing new went wrong in between.")
+        elif last["status"] == "first":
+            st.warning(f"**{account}**: on {when} the app is {off}. If the account "
+                       "already held money before your first imported transaction, that alone "
+                       "can explain it. A second check will show whether the difference grows.")
+        else:
+            st.warning(f"**{account}**: €{step:,.2f} went wrong between {since} and {when}. "
+                       f"In total the app is {off}.")
+        ideas = rec.explain(all_rows, last)
+        if ideas and last["status"] in ("new", "first"):
+            st.caption("Transactions that would explain it exactly. Check them; the same "
+                       "amount can be a coincidence.")
+            st.dataframe(
+                pd.DataFrame([{"Why": i["why"], "Date": i["date"], "Amount (€)": i["amount"],
+                               "Description": i["description"], "Account": i["account"]}
+                              for i in ideas[:8]]).style.format({"Amount (€)": "{:+,.2f}"}),
+                hide_index=True, width="stretch")
+
+    labels = {"match": "✓ matches", "new": "new difference", "same": "same as before",
+              "first": "first check", "not_covered": "after your data ends"}
+    history = [c for checks in results.values() for c in checks]
+    with st.expander(f"All recorded balances ({len(history)})"):
+        st.dataframe(
+            pd.DataFrame([{"Account": c["account"], "Date": c["date"], "Bank (€)": c["bank"],
+                           "App (€)": c["app"], "Difference (€)": c["diff"],
+                           "Result": labels[c["status"]]}
+                          for c in sorted(history, key=lambda c: c["date"], reverse=True)])
+            .astype({"App (€)": "float64", "Difference (€)": "float64"})
+            .style.format("{:,.2f}", subset=["Bank (€)", "App (€)", "Difference (€)"], na_rep="—"),
+            hide_index=True, width="stretch")
+        c_pick, c_del = st.columns([4, 1], vertical_alignment="bottom")
+        pick = c_pick.selectbox(
+            "Remove a recorded balance", history, key="rec_del_pick",
+            format_func=lambda c: f'{c["account"]} · {c["date"]:%d %b %Y} · €{c["bank"]:,.2f}')
+        c_del.button("🗑 Remove", key="rec_del", on_click=rec.delete_balance,
+                     args=(pick["account"], pick["date"].isoformat()))
 
 
 # The three allocation donuts. class_key is in the key because the asset-class
@@ -1820,6 +1908,16 @@ with tab_networth:
                     }),
                     hide_index=True, width="stretch",
                 )
+
+            st.markdown('<div class="section-title">Check against your bank</div>',
+                        unsafe_allow_html=True)
+            st.caption(
+                "The cash above is added up from your transactions, so a missing or "
+                "doubled one shifts it without looking wrong. Compare it with your real "
+                "balances now and then: each check narrows any difference down to the "
+                "days since the last one."
+            )
+            _balance_check_section(all_data_raw)
 
             st.markdown('<div class="section-title">Cash forecast</div>',
                         unsafe_allow_html=True)

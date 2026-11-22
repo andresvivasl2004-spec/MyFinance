@@ -25,10 +25,14 @@ dismissed_duplicates.json
 
 # copies of settings files that could not be read
 *.corrupt
+.*.tmp
 
 # what each fund is worth, and how you classified it
 fund_values.json
 investment_classification.json
+
+# real balances you typed in to check the app against
+bank_balances.json
 
 # months left out of the averages
 excluded_months.json
