@@ -7,6 +7,7 @@ openpyxl>=3.1
 xlrd>=2.0
 
 # Optional — only needed to import PDF account statements
+# (MyInvestor position statements use pdftotext instead: apt install poppler-utils)
 # pdfplumber>=0.10
 
 # Optional — only needed for bank sync

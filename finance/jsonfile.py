@@ -30,10 +30,10 @@ def read_json(path: Path, default):
     return default
 
 
-def write_json(path: Path, data) -> None:
+def write_json(path: Path, data, sort_keys: bool = True) -> None:
     """Write beside the file and swap it in, so a crash can't leave half a file."""
     path = Path(path)
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=sort_keys) + "\n",
                    encoding="utf-8")
     os.replace(tmp, path)

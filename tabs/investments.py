@@ -11,10 +11,14 @@ from finance.interactive import (
     allocation_chart, asset_class_value_donut, fund_value_donut, investment_donut_specs,
     value_vs_contributions_chart,
 )
+from finance.broker_statement import match_funds, parse_statement
 from finance.investments import (
     ASSET_CLASSES, INTEREST_TYPES, get_classification, set_classification,
 )
-from finance.processor import _detect_investment_fund, compute_allocation_timeline, process
+from finance.processor import (
+    FUND_ISINS, ISIN, INVESTMENT_FUNDS, _detect_investment_fund, compute_allocation_timeline,
+    link_fund, process, suggest_fund,
+)
 from finance.valuation import (
     VALUES_FILE, compute_returns, delete_snapshot, latest_snapshot, load_snapshots,
     save_snapshot, value_timeline,
@@ -95,6 +99,48 @@ def _allocation_over_time(filtered_data, data_key, class_key):
         st.caption("No investment data found.")
 
 
+# ── Funds that changed name ───────────────────────────────────────────────────
+# An investment whose label matches no fund's keywords lands in "Other
+# Investment". When a provider renames a fund or share class, every later
+# contribution would land there. Linking the new label to the fund once adds it
+# as a keyword (or the row's ISIN, when it has one), so the next ones match.
+KEEP_OTHER = "Keep as Other investment"
+
+
+def _link_label(fund, label):
+    isins = ISIN.findall(label.upper())
+    link_fund(fund, keywords=[] if isins else [label], isins=isins[:1])
+    st.cache_data.clear()   # every cached chart grouped rows by the old matching
+
+
+def _unmatched_investments(rows):
+    groups = {}
+    for _dt, amount, desc, cat, source in rows:
+        if cat != "Investments" or _detect_investment_fund(desc, source)[0] != "Other Investment":
+            continue
+        label = desc.strip().rstrip("@").strip()
+        g = groups.setdefault((source, label), [0, 0.0])
+        g[0] += 1
+        g[1] -= amount
+    if not groups:
+        return
+    with st.expander(f"Investments not matched to a fund ({len(groups)})", icon=":material/link:"):
+        st.caption("These are counted as Other investment. If one is a fund you already hold under "
+                   "a new name, link it: this one and every future contribution with the same "
+                   "label will count toward that fund.")
+        for i, ((source, label), (n, total)) in enumerate(sorted(groups.items())):
+            funds = sorted(INVESTMENT_FUNDS, key=lambda f: INVESTMENT_FUNDS[f][1] != source)
+            guess = suggest_fund(label, source)
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                st.markdown(f"**{label}**  \n{source} · {n} contribution{'s' * (n != 1)} · €{total:,.2f}")
+                pick = st.selectbox("Belongs to", [KEEP_OTHER, *funds], key=f"link_{i}_{label}",
+                                    index=funds.index(guess) + 1 if guess else 0,
+                                    help="Suggested when most of the label's words match a fund "
+                                         "on the same account.")
+                st.button("Link", key=f"link_btn_{i}_{label}", disabled=pick == KEEP_OTHER,
+                          on_click=_link_label, args=(pick, label), icon=":material/link:")
+
+
 # ── Value & returns ───────────────────────────────────────────────────────────
 # Everything else on this tab is derived from transactions, which only ever say
 # how much money went IN. This is the one place the app can learn what the money
@@ -102,6 +148,32 @@ def _allocation_over_time(filtered_data, data_key, class_key):
 # contributions without a unit quantity attached, so there is no
 # honest way to derive the value automatically. See valuation.py.
 #
+def _read_statements():
+    """Callback for the statement upload: parse each file, keep the values for
+    review and move the month picker to the latest statement's month. Statements
+    from several months fill each month in turn. Nothing is saved."""
+    ups = st.session_state.get("val_pdf") or []
+    st.session_state.pop("val_import", None)
+    if not ups:
+        return
+    parsed, errors = [], []
+    for up in ups:
+        try:
+            doc = parse_statement(up.getvalue())
+        except ValueError as e:
+            errors.append(f"{up.name}: {e}")
+            continue
+        values, unmatched, learn = match_funds(doc["positions"], _detect_investment_fund,
+                                               FUND_ISINS, doc["broker"])
+        parsed.append(dict(doc, values=values, unmatched=unmatched, learn=learn, file=up.name,
+                           id=up.file_id))
+    parsed.sort(key=lambda d: d["date"])
+    st.session_state.val_import = {"errors": errors, "docs": parsed,
+                                   "months": sorted({d["date"].strftime("%Y-%m") for d in parsed})}
+    if parsed:
+        st.session_state.val_month = parsed[-1]["date"].strftime("%Y-%m")
+
+
 # A fragment because entering values is a fiddly, multi-keystroke interaction
 # and it should not re-run the other six tabs on every edit.
 @st.fragment
@@ -109,7 +181,9 @@ def _value_and_returns(filtered_data, fund_totals, data_key):
     snaps = load_snapshots()
     last_month, last_values = latest_snapshot(snaps)
 
-    months_for_entry = sorted({*(snaps or {}), date.today().strftime("%Y-%m")}, reverse=True)
+    imp = st.session_state.get("val_import") or {}
+    months_for_entry = sorted({*(snaps or {}), date.today().strftime("%Y-%m"),
+                               *imp.get("months", [])}, reverse=True)
     c_sel, c_new = st.columns([2, 3])
     with c_sel:
         entry_month = st.selectbox(
@@ -124,22 +198,73 @@ def _value_and_returns(filtered_data, fund_totals, data_key):
             "Pre-filled with your most recent snapshot, so usually you are only "
             "correcting the ones that moved."
         )
+    st.file_uploader(
+        "Fill from broker statements", type="pdf", key="val_pdf", on_change=_read_statements,
+        accept_multiple_files=True,
+        help="MyInvestor's \"Certificado de posiciones\" or account statement (\"Extracto\"), and "
+             "Trade Republic's net worth statement. Their fund values fill the table for the "
+             "statements' month; nothing is saved until you press Save. The files aren't kept.")
+    for e in imp.get("errors", []):
+        st.warning(e)
+    if len(imp.get("months", [])) > 1:
+        st.caption(f"The statements cover {', '.join(imp['months'])}. Pick each month above and save "
+                   "it in turn.")
 
     existing = dict(snaps.get(entry_month, {}))
     seed = existing or last_values
+    docs = [d for d in imp.get("docs", []) if d["date"].strftime("%Y-%m") == entry_month]
+    from_pdf, stamps, learn = {}, {}, {}
+    for doc in docs:
+        # docs run oldest first: two statements of one fund in a month, the later wins
+        for fund, value in doc["values"].items():
+            from_pdf[fund] = value
+            stamps[fund] = f"{doc['broker']} {doc['date']:%d %b}"
+        for fund, l in doc["learn"].items():
+            learn.setdefault(fund, {"isins": [], "keywords": []})
+            for k in l:
+                learn[fund][k] += l[k]
+        # a position no fund claims: let the user say which fund it is, and
+        # remember its ISIN and name for next time
+        for p in doc["unmatched"]:
+            pick = st.selectbox(
+                f"{p['name']} ({p['isin']}, €{p['value']:,.2f}) from {doc['file']} matches none of "
+                "your funds. Which fund is it?", ["Leave it out", *(f for f in fund_totals if f in INVESTMENT_FUNDS)],
+                key=f"val_pick_{doc['file']}_{p['isin']}_{p['name']}")
+            if pick in fund_totals:
+                from_pdf[pick] = round(from_pdf.get(pick, 0.0) + p["value"], 2)
+                stamps[pick] = f"{doc['broker']} {doc['date']:%d %b}"
+                l = learn.setdefault(pick, {"isins": [], "keywords": []})
+                l["isins"].append(p["isin"])
+                l["keywords"].append(p["name"])
+    older = "Saved for this month" if existing else (f"Previous snapshot ({last_month})" if last_month else "")
     rows = [{"Fund": name,
              "Contributed (€)": round(amount, 2),
-             "Value (€)": round(float(seed.get(name, 0.0)), 2)}
+             "Value (€)": round(float(from_pdf.get(name, seed.get(name, 0.0))), 2),
+             "From": stamps[name] if name in from_pdf else (older if seed.get(name) else "")}
             for name, amount in fund_totals.items()]
     if not rows:
         st.caption("No investment transactions in range.")
         return
 
+    if from_pdf:
+        missing = [n for n in from_pdf if n not in fund_totals]
+        st.info(
+            f"Filled {len(from_pdf)} fund(s) from {', '.join(dict.fromkeys(d['file'] for d in docs))}. "
+            "Holdings the statements don't cover keep their older value, so update those by "
+            "hand before saving." + (f" Not in the table (no contributions in the selected range): "
+                                    f"{', '.join(missing)}." if missing else ""))
+
     edited = st.data_editor(
         pd.DataFrame(rows),
-        hide_index=True, width="stretch", key="val_editor",
+        hide_index=True, width="stretch",
+        # a new key per month and statement, so the table refills instead of
+        # keeping edits made to a different month's values
+        key=f"val_editor_{entry_month}_{hash(tuple(sorted(from_pdf.items())))}",
         column_config={
             "Fund": st.column_config.TextColumn(disabled=True),
+            "From": st.column_config.TextColumn(
+                disabled=True, help="Where the value comes from. Rows not from the statement "
+                                    "still hold an older value."),
             "Contributed (€)": st.column_config.NumberColumn(
                 disabled=True, format="€%.2f",
                 help="What you paid in — from your transactions."),
@@ -158,6 +283,12 @@ def _value_and_returns(filtered_data, fund_totals, data_key):
         if st.button("💾 Save valuation", width="stretch", key="val_save"):
             save_snapshot(entry_month,
                           {r["Fund"]: r["Value (€)"] for _, r in edited.iterrows()})
+            st.session_state.pop("val_import", None)
+            # what the statements taught: ISINs of funds matched by name, new
+            # names of funds matched by ISIN, so renamed funds keep matching
+            if any([link_fund(f, l["keywords"], l["isins"]) for f, l in learn.items()]):
+                st.cache_data.clear()
+                st.toast("Remembered new ISINs or fund names from the statements.")
             st.success(f"Saved valuation for {entry_month}.")
             # App-scoped on purpose: the current-value donut in the Allocation
             # section below reads VALUES_KEY, which is computed at script level
@@ -274,6 +405,8 @@ def render(ctx):
                 st.markdown(f'''<div class="fin-card"><h4>Fund × bank positions</h4><div class="val neutral">{n_positions}</div></div>''', unsafe_allow_html=True)
             with i3:
                 st.markdown(f'''<div class="fin-card"><h4>% of net worth</h4><div class="val neutral">{d["invested_pct"]:.1f}%</div></div>''', unsafe_allow_html=True)
+
+            _unmatched_investments(ctx.rows)
 
             st.markdown('<div class="section-title">Value &amp; returns</div>', unsafe_allow_html=True)
             _value_and_returns(ctx.rows, d["fund_totals"], ctx.data_key)

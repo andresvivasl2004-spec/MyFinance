@@ -5,6 +5,8 @@ Call `process(all_data)` to get back a single dict with every computed value
 that the charts and summary printer need.
 """
 
+import re
+
 import numpy as np
 from collections import defaultdict, Counter
 from datetime import datetime
@@ -26,9 +28,17 @@ for _name, _keywords in private_data.load()["grocery_keywords"].items():
 # can point at the same fund on purpose: providers rename their export labels,
 # and if the old and new label mapped to two names, one position would silently
 # split in two and each half would understate its real weight.
+#
+# ISINs are the sturdier link: a fund keeps its ISIN when it is renamed, so any
+# row that carries one (Trade Republic's do) is matched by it first. Exports
+# without ISINs rely on the keywords, and a renamed fund is linked again from
+# the Investments tab (link_fund), which adds the new label.
 _PRIVATE = private_data.load()
 INVESTMENT_FUNDS = {name: (f["keywords"], f["account"])
                     for name, f in _PRIVATE["funds"].items()}
+FUND_ISINS = {isin.upper(): name for name, f in _PRIVATE["funds"].items()
+              for isin in f.get("isins", [])}
+ISIN = re.compile(r"(?<![A-Z0-9])([A-Z]{2}[A-Z0-9]{9}\d)(?![A-Z0-9])")
 
 # ── Asset class per fund ───────────────────────────────────────────────────────
 # "Equity", "Fixed income" (bonds/deposits), or "Commodities". BBVA's export
@@ -83,12 +93,55 @@ def _detect_investment_fund(description: str, source: str | None = None) -> tupl
     other banks.
     """
     desc_upper = description.upper()
+    for isin in ISIN.findall(desc_upper):
+        if isin in FUND_ISINS:
+            name = FUND_ISINS[isin]
+            return name, INVESTMENT_FUNDS[name][1]
     for fund_name, (keywords, account) in INVESTMENT_FUNDS.items():
         if any(kw in desc_upper for kw in keywords):
             return fund_name, account
     if source == "BBVA":
         return "BBVA Investment Funds", "BBVA"
     return "Other Investment", "Unknown"
+
+
+def link_fund(fund: str, keywords=(), isins=()) -> bool:
+    """Save new labels / ISINs for a fund and use them from now on. The tables
+    are updated in place because other modules hold references to them."""
+    added = private_data.add_fund_links(fund, keywords, isins)
+    if added:
+        f = private_data.load()["funds"][fund]
+        INVESTMENT_FUNDS[fund] = (f["keywords"], f["account"])
+        FUND_ISINS.update({i: fund for i in f.get("isins", [])})
+    return added
+
+
+_NOISE = {"EUR", "USD", "ACC", "DIS", "AE", "THE", "OF", "FUND", "FUNDS", "INDEX", "OPERAR"}
+
+
+def _tokens(text: str) -> set[str]:
+    return {t for t in re.findall(r"[A-Z0-9&]+", text.upper().replace("S P ", "S&P "))
+            if len(t) > 1 and t not in _NOISE and not ISIN.fullmatch(t)}
+
+
+def suggest_fund(description: str, source: str | None = None) -> str | None:
+    """The known fund an unmatched investment label most likely belongs to,
+    e.g. a renamed share class: most of the label's words appear in one
+    fund's name or keywords, on the same account. None when nothing is close
+    or two funds are equally close."""
+    words = _tokens(description)
+    if not words:
+        return None
+    scores = []
+    for name, (keywords, account) in INVESTMENT_FUNDS.items():
+        if source and account and account != source:
+            continue
+        known = _tokens(" ".join([name, *keywords]))
+        scores.append((len(words & known) / len(words), name))
+    scores.sort(reverse=True)
+    if not scores or scores[0][0] < 0.5 or (len(scores) > 1 and scores[1][0] == scores[0][0]):
+        return None
+    return scores[0][1]
 
 
 # ── Main processing function ──────────────────────────────────────────────────

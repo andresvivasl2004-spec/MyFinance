@@ -2,6 +2,7 @@
   "funds": {
     "Global Equity ETF (Acc)": {
       "keywords": ["GLOBAL EQUITY ETF ACC"],
+      "isins": ["IE0000000000"],
       "account": "Broker One",
       "asset_class": "Equity"
     },
