@@ -250,7 +250,7 @@ def compute_returns(rows: list[tuple], detect_fund,
     return {"month": snapshot_month, "funds": funds, "totals": totals}
 
 
-def value_timeline(rows: list[tuple], detect_fund) -> list[dict]:
+def value_timeline(rows: list[tuple], detect_fund, fund: str | None = None) -> list[dict]:
     """
     Month-by-month cost basis, with the recorded valuation wherever one exists.
 
@@ -261,6 +261,11 @@ def value_timeline(rows: list[tuple], detect_fund) -> list[dict]:
     draw a flat line through months the portfolio certainly did move, inventing a
     fact; leaving a gap says "not measured", which is true.
 
+    With `fund`, the same for that one fund: what was paid into it, and its
+    value in every snapshot that includes it, whatever else the snapshot left
+    out. That is how a statement covering a single holding still adds to its
+    track record.
+
     Returns oldest-first: [{month, contributed, value, gain}, ...].
     """
     snaps = load_snapshots()
@@ -269,12 +274,16 @@ def value_timeline(rows: list[tuple], detect_fund) -> list[dict]:
     for dt, amount, desc, cat, source in rows:
         if cat != "Investments":
             continue
+        fund_name, _ = detect_fund(desc, source)
+        if fund is not None and fund_name != fund:
+            continue
         when = dt.date() if hasattr(dt, "date") else dt
         mk = f"{when.year:04d}-{when.month:02d}"
         contribs.append((mk, -float(amount)))
-        fund_name, _ = detect_fund(desc, source)
         month = per_fund.setdefault(mk, {})
         month[fund_name] = month.get(fund_name, 0.0) - float(amount)
+    if fund is not None:
+        snaps = {m: {fund: v[fund]} for m, v in snaps.items() if fund in v}
     if not contribs and not snaps:
         return []
 

@@ -67,6 +67,14 @@ def _cached_value_timeline_spec(_filtered_data, data_key, values_key):
     return chart.to_dict() if chart is not None else None
 
 
+@st.cache_data(show_spinner=False)
+def _cached_fund_timeline_spec(_filtered_data, data_key, values_key, fund):
+    chart = value_vs_contributions_chart(
+        value_timeline(_filtered_data, _detect_investment_fund, fund), height=300, title=fund,
+        zero=False)
+    return chart.to_dict() if chart is not None else None
+
+
 # Same reasoning as the net worth timeline above — an "over time" trend
 # chart needs the complete history to mean anything, so this also ignores
 # start_month/end_month and only respects which accounts are selected.
@@ -377,6 +385,20 @@ def _value_and_returns(filtered_data, fund_totals, data_key):
             "gaps are months you didn't measure, not months nothing happened. The "
             "distance between the two is your gain."
         )
+
+    # One fund at a time: the chart above needs every holding valued in a
+    # month, so a statement that covers one fund (BBVA's quarterly ones) only
+    # shows up here.
+    snaps = load_snapshots()
+    valued = sorted({f for v in snaps.values() for f in v},
+                    key=lambda f: -sum(1 for v in snaps.values() if f in v))
+    if valued:
+        fund = st.selectbox("One fund over time", valued, key="val_fund",
+                            format_func=lambda f: f"{f} · {sum(1 for v in snaps.values() if f in v)} "
+                                                  "valuation(s)")
+        spec = _cached_fund_timeline_spec(filtered_data, data_key, file_stamp(VALUES_FILE), fund)
+        if spec:
+            st.vega_lite_chart(spec=spec, theme=None, width="stretch")
 
     unvalued = [f["fund"] for f in res["funds"] if f["contributed"] > 0 and not f["valued"]]
     if unvalued:

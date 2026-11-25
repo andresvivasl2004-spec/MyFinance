@@ -1020,7 +1020,8 @@ def investment_donut_specs(d: dict) -> dict:
     return out
 
 
-def value_vs_contributions_chart(timeline: list[dict], height: int = 380):
+def value_vs_contributions_chart(timeline: list[dict], height: int = 380,
+                                 title: str = "Value vs contributions", zero: bool = True):
     """
     What you put in against what it became.
 
@@ -1029,6 +1030,8 @@ def value_vs_contributions_chart(timeline: list[dict], height: int = 380):
     points: months you never measured stay empty instead of being guessed at.
     The vertical distance between the two is the gain, which is the whole point
     of the chart, so the tooltip names it outright at every measured month.
+    zero=False fits the axis to the data, for a single fund whose gain would be
+    a hairline next to its whole cost.
     """
     if not timeline:
         return None
@@ -1043,7 +1046,8 @@ def value_vs_contributions_chart(timeline: list[dict], height: int = 380):
 
     contributed = base.mark_area(
         color=INVEST_COL, opacity=0.28, line={"color": INVEST_COL, "strokeWidth": 1.5},
-    ).encode(y=alt.Y("contributed:Q", title="€", axis=alt.Axis(format="~s")))
+    ).encode(y=alt.Y("contributed:Q", title="€", axis=alt.Axis(format="~s"),
+                     scale=alt.Scale(zero=zero), stack=None if not zero else "zero"))
 
     value_line = (
         alt.Chart(valued)
@@ -1078,7 +1082,7 @@ def value_vs_contributions_chart(timeline: list[dict], height: int = 380):
     )
 
     chart = (alt.layer(contributed, value_line, key, selectors, rule)
-             .properties(height=height, title="Value vs contributions")
+             .properties(height=height, title=title)
              .resolve_scale(y="shared"))
     return _theme(chart, legend_orient="top-left")
 
