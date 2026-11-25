@@ -137,6 +137,23 @@ class BbvaTests(unittest.TestCase):
         self.assertEqual((values, learn), ({"BBVA Fund": 13552.30}, {}))
 
 
+class YearEndTests(unittest.TestCase):
+    def test_wealth_tax_note_gives_the_31_december_value(self):
+        text = """\
+                                       INFORMACIÓN ANUAL DE SU FONDO DE INVERSIÓN PARA
+                                       LA DECLARACIÓN DEL IMPUESTO SOBRE EL PATRIMONIO
+                         BBVA EXAMPLE AHORRO CP, FI                         N.I.F.   V00000000
+     AÑO IMPOSITIVO:                  2.027                        CUENTA NÚMERO.:     0000
+                 NUMERO DE PARTICIPACIONES.....................................        14,3104417
+                 VALOR LIQUIDATIVO AL 31-12 ...................................        938,739462
+                 VALORACION PATRIMONIAL     ...................................         13.433,78
+"""
+        r = B.parse_text(text)
+        self.assertEqual((r["kind"], r["date"]), ("year end", date(2027, 12, 31)))
+        self.assertEqual([(p["name"], p["value"]) for p in r["positions"]],
+                         [("BBVA EXAMPLE AHORRO CP, FI", 13433.78)])
+
+
 class MatchingTests(unittest.TestCase):
     def test_isin_wins_over_name_and_a_new_name_is_learned(self):
         # the fund was renamed: its old keywords miss, its ISIN still matches

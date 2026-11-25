@@ -21,6 +21,8 @@ These layouts are understood:
                  fund name on top, "30-09-2026 TOTAL ... <value>" at the end
     position     BBVA's "Estado de posición 30/06/2026": "Posición Total
                  <units> <paid in> <value> <gain>"
+    year end     BBVA's yearly wealth-tax note for a fund ("Impuesto sobre el
+                 Patrimonio"): "VALORACION PATRIMONIAL ... <value>" at 31-12
 BBVA's documents carry no ISIN, so their fund is matched by name, and the BBVA
 source falls back to the BBVA fund as its contributions do.
 
@@ -153,6 +155,13 @@ def parse_text(layout: str) -> dict:
         m = re.search(r"PATRIMONIO NETO\s+a (\d{2})\.(\d{2})\.(\d{4})", layout)
         when = date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
         kind, broker = "net worth", "Trade Republic"
+    elif "IMPUESTO SOBRE EL PATRIMONIO" in layout and "VALORACION PATRIMONIAL" in layout:
+        year = re.search(r"AÑO IMPOSITIVO:\s*(\d)\.?(\d{3})", layout)
+        when = date(int(year.group(1) + year.group(2)), 12, 31) if year else None
+        value = AMOUNT.findall(re.search(r"VALORACION PATRIMONIAL.*", layout).group(0))
+        positions = [dict(isin="", name=_bbva_name(layout.splitlines()), value=euros(value[-1]),
+                          gain=None)] if value else []
+        kind, broker = "year end", "BBVA"
     elif "ESTADO DE POSICIÓN TRIMESTRAL" in layout:
         m = re.search(r"(\d{2})-(\d{2})-(\d{4}) TOTAL\b.*", layout)
         when = date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
