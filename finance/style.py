@@ -96,8 +96,17 @@ ASSET_CLASS_COLORS = {
 _FUND_PALETTE = ["#3987e5", "#d95926", "#199e70", "#c98500",   # blue, orange, aqua, yellow
                  "#d55181", "#008300", "#9085e9"]             # magenta, green, violet
 # One colour per fund, in the order they appear in private_data.json.
-FUND_COLORS = dict(zip(private_data.load()["funds"], _FUND_PALETTE))
-FUND_COLORS["Other Investment"] = "#e66767"   # red
+FUND_COLORS = {}
+
+
+def refresh_fund_colors() -> None:
+    """Rebuild FUND_COLORS in place, e.g. after a fund was added in the app."""
+    FUND_COLORS.clear()
+    FUND_COLORS.update(zip(private_data.load()["funds"], _FUND_PALETTE))
+    FUND_COLORS["Other Investment"] = "#e66767"   # red
+
+
+refresh_fund_colors()
 
 
 def apply_dark_theme():

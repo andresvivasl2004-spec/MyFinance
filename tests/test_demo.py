@@ -25,6 +25,20 @@ def state():
 out = {"first": state(), "home": str(paths.HOME), "demo": paths.IS_DEMO, "file": storage.GLOBAL_FILE}
 at.multiselect[0].set_value(["Main Bank"]).run()
 out["one account"] = state()
+# Remove a fund, then make its rows a fund of their own, all from the Investments tab.
+at.multiselect[0].set_value([]).run()
+at.selectbox(key="edit_fund").set_value("Physical Gold ETC").run()
+at.checkbox(key="edit_sure_Physical Gold ETC").check().run()
+next(b for b in at.button if b.label == "Remove fund").click().run()
+link = next(s for s in at.selectbox if (s.key or "").startswith("link_"))
+label = link.key.split("_", 2)[2]
+link.set_value("➕ New fund…").run()
+at.text_input(key=f"new_0_{label}_name").input("Gold Deposit")
+at.selectbox(key=f"new_0_{label}_ac").set_value("Commodities")
+next(b for b in at.button if b.label == "Create fund").click().run()
+from finance import private_data
+out["funds"] = {"errors": [e.message for e in at.exception], "names": list(private_data.load()["funds"]),
+                "unmatched": [e.label for e in at.expander if "not matched" in e.label]}
 os.rename(storage.GLOBAL_FILE, storage.GLOBAL_FILE + ".away")
 at.run()
 out["no data"] = state()
@@ -69,6 +83,12 @@ class WholeApp(unittest.TestCase):
                 self.assertEqual(self.out[name]["errors"], [])
                 self.assertEqual(len(self.out[name]["tabs"]), 9)
                 self.assertEqual(self.out[name]["empty"], [])
+
+    def test_funds_can_be_removed_and_created_in_the_app(self):
+        self.assertEqual(self.out["funds"]["errors"], [])
+        self.assertEqual(self.out["funds"]["names"][-1], "Gold Deposit")
+        self.assertNotIn("Physical Gold ETC", self.out["funds"]["names"])
+        self.assertEqual(self.out["funds"]["unmatched"], [])   # its rows matched again
 
     def test_runs_away_from_the_project_and_cleans_up(self):
         self.assertTrue(self.out["demo"])

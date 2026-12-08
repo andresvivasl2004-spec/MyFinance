@@ -105,15 +105,37 @@ def _detect_investment_fund(description: str, source: str | None = None) -> tupl
     return "Other Investment", "Unknown"
 
 
+def refresh_funds() -> None:
+    """Rebuild the fund tables from private_data.json after it changed. They are
+    updated in place because other modules hold references to them."""
+    funds = private_data.load()["funds"]
+    INVESTMENT_FUNDS.clear()
+    INVESTMENT_FUNDS.update({name: (f["keywords"], f["account"]) for name, f in funds.items()})
+    FUND_ISINS.clear()
+    FUND_ISINS.update({isin.upper(): name for name, f in funds.items()
+                       for isin in f.get("isins", [])})
+    FUND_ASSET_CLASS.clear()
+    FUND_ASSET_CLASS.update({name: f["asset_class"] for name, f in funds.items()})
+    FUND_ASSET_CLASS["Other Investment"] = "Unspecified"
+
+
 def link_fund(fund: str, keywords=(), isins=()) -> bool:
-    """Save new labels / ISINs for a fund and use them from now on. The tables
-    are updated in place because other modules hold references to them."""
+    """Save new labels / ISINs for a fund and use them from now on."""
     added = private_data.add_fund_links(fund, keywords, isins)
     if added:
-        f = private_data.load()["funds"][fund]
-        INVESTMENT_FUNDS[fund] = (f["keywords"], f["account"])
-        FUND_ISINS.update({i: fund for i in f.get("isins", [])})
+        refresh_funds()
     return added
+
+
+def save_fund(name: str, keywords, account: str, asset_class: str, new: bool) -> None:
+    """Create or edit a fund (see private_data.save_fund) and match by it from now on."""
+    private_data.save_fund(name, keywords, account, asset_class, new)
+    refresh_funds()
+
+
+def remove_fund(name: str) -> None:
+    private_data.remove_fund(name)
+    refresh_funds()
 
 
 _NOISE = {"EUR", "USD", "ACC", "DIS", "AE", "THE", "OF", "FUND", "FUNDS", "INDEX", "OPERAR"}

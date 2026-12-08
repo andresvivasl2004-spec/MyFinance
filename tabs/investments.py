@@ -15,10 +15,12 @@ from finance.broker_statement import match_funds, parse_statement
 from finance.investments import (
     ASSET_CLASSES, INTEREST_TYPES, get_classification, set_classification,
 )
+from finance import private_data
 from finance.processor import (
-    FUND_ISINS, ISIN, INVESTMENT_FUNDS, _detect_investment_fund, compute_allocation_timeline,
-    link_fund, process, suggest_fund,
+    FUND_ASSET_CLASS, FUND_ISINS, ISIN, INVESTMENT_FUNDS, _detect_investment_fund,
+    compute_allocation_timeline, link_fund, process, remove_fund, save_fund, suggest_fund,
 )
+from finance.style import refresh_fund_colors
 from finance.valuation import (
     VALUES_FILE, compute_returns, delete_snapshot, latest_snapshot, load_snapshots,
     save_snapshot, value_timeline,
@@ -113,12 +115,80 @@ def _allocation_over_time(filtered_data, data_key, class_key):
 # contribution would land there. Linking the new label to the fund once adds it
 # as a keyword (or the row's ISIN, when it has one), so the next ones match.
 KEEP_OTHER = "Keep as Other investment"
+NEW_FUND = "➕ New fund…"
+
+
+def _funds_changed():
+    refresh_fund_colors()
+    st.cache_data.clear()   # every cached chart grouped rows by the old matching
 
 
 def _link_label(fund, label):
     isins = ISIN.findall(label.upper())
     link_fund(fund, keywords=[] if isins else [label], isins=isins[:1])
-    st.cache_data.clear()   # every cached chart grouped rows by the old matching
+    _funds_changed()
+
+
+def _save_fund(name, prefix, new, msg_key):
+    """Form callback: save what's in the form's widgets (read here, at submit
+    time, not when the button was drawn), or keep the reason it was refused for
+    the next run. name is None for a new fund: it comes from the form."""
+    ss = st.session_state
+    if name is None:
+        name = ss.get(f"{prefix}_name") or ""
+    try:
+        save_fund(name, (ss.get(f"{prefix}_kw") or "").splitlines(), ss.get(f"{prefix}_acc") or "",
+                  ss.get(f"{prefix}_ac"), new)
+    except (ValueError, OSError) as e:
+        st.session_state[msg_key] = ("error", str(e))
+        return
+    for field in ("_name", "_kw", "_acc", "_ac"):   # show what was saved, not what was typed
+        ss.pop(prefix + field, None)
+    st.session_state[msg_key] = ("success", f"Saved {name.strip()}. A copy of the previous "
+                                            "private_data.json is in data/backups/.")
+    _funds_changed()
+
+
+def _remove_fund(name, msg_key):
+    try:
+        remove_fund(name)
+    except (ValueError, OSError) as e:
+        st.session_state[msg_key] = ("error", str(e))
+        return
+    st.session_state[msg_key] = ("success", f"Removed {name}. Its transactions count as "
+                                            "Other investment again.")
+    _funds_changed()
+
+
+def _show_message(msg_key):
+    kind, text = st.session_state.pop(msg_key, (None, None))
+    if kind == "error":
+        st.error(text, icon=":material/error:")
+    elif kind == "success":
+        st.success(text, icon=":material/check_circle:")
+
+
+def _accounts(*extra):
+    return sorted({a for _k, a in INVESTMENT_FUNDS.values() if a} | {e for e in extra if e})
+
+
+def _new_fund_form(i, label, source, msg_key):
+    """Name, account and asset class for a fund made from one unmatched label."""
+    prefix = f"new_{i}_{label}"
+    with st.form(prefix):
+        c1, c2, c3 = st.columns([2, 1.3, 1.3])
+        c1.text_input("Fund name", key=f"{prefix}_name", placeholder="e.g. MyInvestor Deposit")
+        accounts = _accounts(source)
+        c2.selectbox("Account", accounts, key=f"{prefix}_acc",
+                     index=accounts.index(source) if source in accounts else None,
+                     accept_new_options=True, placeholder="Choose or type")
+        c3.selectbox("Asset class", private_data.ASSET_CLASSES, key=f"{prefix}_ac",
+                     index=None, placeholder="Choose")
+        st.text_area("Keywords (one per line)", value=label.upper(), key=f"{prefix}_kw", height=68,
+                     help="A transaction belongs to this fund when its description contains any "
+                          "of these. Keep only the part that is always there.")
+        st.form_submit_button("Create fund", type="primary", icon=":material/add:",
+                              on_click=_save_fund, args=(None, prefix, True, msg_key))
 
 
 def _unmatched_investments(rows):
@@ -130,23 +200,67 @@ def _unmatched_investments(rows):
         g = groups.setdefault((source, label), [0, 0.0])
         g[0] += 1
         g[1] -= amount
+    msg_key = "unmatched_msg"
     if not groups:
+        _show_message(msg_key)     # the fund just created matched the last one
         return
-    with st.expander(f"Investments not matched to a fund ({len(groups)})", icon=":material/link:"):
-        st.caption("These are counted as Other investment. If one is a fund you already hold under "
-                   "a new name, link it: this one and every future contribution with the same "
-                   "label will count toward that fund.")
+    with st.expander(f"Investments not matched to a fund ({len(groups)})", icon=":material/link:",
+                     expanded=msg_key in st.session_state):
+        st.caption("These are counted as Other investment. Link one to a fund you already hold "
+                   "(e.g. under a new name), or make it a fund of its own. This one and every "
+                   "future contribution with the same label will count toward that fund.")
+        _show_message(msg_key)
         for i, ((source, label), (n, total)) in enumerate(sorted(groups.items())):
             funds = sorted(INVESTMENT_FUNDS, key=lambda f: INVESTMENT_FUNDS[f][1] != source)
             guess = suggest_fund(label, source)
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 st.markdown(f"**{label}**  \n{source} · {n} contribution{'s' * (n != 1)} · €{total:,.2f}")
-                pick = st.selectbox("Belongs to", [KEEP_OTHER, *funds], key=f"link_{i}_{label}",
-                                    index=funds.index(guess) + 1 if guess else 0,
+                pick = st.selectbox("Belongs to", [KEEP_OTHER, NEW_FUND, *funds],
+                                    key=f"link_{i}_{label}",
+                                    index=funds.index(guess) + 2 if guess else 0,
                                     help="Suggested when most of the label's words match a fund "
                                          "on the same account.")
-                st.button("Link", key=f"link_btn_{i}_{label}", disabled=pick == KEEP_OTHER,
-                          on_click=_link_label, args=(pick, label), icon=":material/link:")
+                if pick != NEW_FUND:
+                    st.button("Link", key=f"link_btn_{i}_{label}", disabled=pick == KEEP_OTHER,
+                              on_click=_link_label, args=(pick, label), icon=":material/link:")
+            if pick == NEW_FUND:
+                _new_fund_form(i, label, source, msg_key)
+
+
+def _edit_funds():
+    """Change a fund's keywords, account or asset class, or remove it."""
+    msg_key = "edit_funds_msg"
+    with st.expander(f"Your funds ({len(INVESTMENT_FUNDS)})", icon=":material/edit:",
+                     expanded=msg_key in st.session_state):
+        st.caption("How each fund is recognised. Every save is checked first, and the previous "
+                   "private_data.json is copied to data/backups/.")
+        _show_message(msg_key)
+        if not INVESTMENT_FUNDS:
+            st.info("No funds yet. Create one from an unmatched investment above.")
+            return
+        fund = st.selectbox("Fund", list(INVESTMENT_FUNDS), key="edit_fund")
+        keywords, account = INVESTMENT_FUNDS[fund]
+        ac = FUND_ASSET_CLASS.get(fund, "Unspecified")
+        if get_classification(fund, default_asset_class=ac)[0] != ac:
+            st.caption("A classification saved under **Classify a fund** below overrides the "
+                       "asset class here.")
+        # keys include the fund so switching fund shows that fund's values
+        prefix = f"edit_{fund}"
+        with st.form(prefix):
+            c1, c2 = st.columns(2)
+            accounts = _accounts(account)
+            c1.selectbox("Account", accounts, index=accounts.index(account),
+                         key=f"{prefix}_acc", accept_new_options=True)
+            c2.selectbox("Asset class", private_data.ASSET_CLASSES,
+                         index=private_data.ASSET_CLASSES.index(ac)
+                         if ac in private_data.ASSET_CLASSES else 0, key=f"{prefix}_ac")
+            st.text_area("Keywords (one per line)", value="\n".join(keywords), key=f"{prefix}_kw")
+            st.form_submit_button("Save", type="primary", icon=":material/save:",
+                                  on_click=_save_fund, args=(fund, prefix, False, msg_key))
+        with st.container(horizontal=True, vertical_alignment="center"):
+            sure = st.checkbox(f"Yes, remove {fund}", key=f"edit_sure_{fund}")
+            st.button("Remove fund", key="edit_remove", icon=":material/delete:",
+                      disabled=not sure, on_click=_remove_fund, args=(fund, msg_key))
 
 
 # ── Value & returns ───────────────────────────────────────────────────────────
@@ -429,6 +543,7 @@ def render(ctx):
                 st.markdown(f'''<div class="fin-card"><h4>% of net worth</h4><div class="val neutral">{d["invested_pct"]:.1f}%</div></div>''', unsafe_allow_html=True)
 
             _unmatched_investments(ctx.rows)
+            _edit_funds()
 
             st.markdown('<div class="section-title">Value &amp; returns</div>', unsafe_allow_html=True)
             _value_and_returns(ctx.rows, d["fund_totals"], ctx.data_key)
