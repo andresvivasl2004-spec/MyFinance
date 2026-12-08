@@ -97,7 +97,10 @@ this repository contains real transactions, balances or holdings.
 
 The funds you hold and the places you shop go in `data/private_data.json`,
 which is ignored too. Copy `data/private_data.example.json` to that name and
-fill in your own; the app also runs without it.
+fill in your own; the app also runs without it. Funds can also be added and
+edited from the Investments tab ("Investments not matched to a fund" and "Your
+funds"): each save is checked first, and the previous file is copied to
+`data/backups/`.
 
 ## Try it first
 
