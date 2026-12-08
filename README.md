@@ -55,7 +55,13 @@ outlier-month detection.
 
 ```
 .
-├── app.py                   # Streamlit dashboard (entry point)
+├── app.py                   # Streamlit dashboard (entry point: sidebar + tab bar)
+├── ui/                      # Streamlit UI, split out of app.py
+│   ├── sidebar.py           # Account/period pickers; builds the shared context
+│   ├── context.py           # AppContext passed to every page
+│   ├── cache.py             # st.cache_data wrappers and cache keys
+│   ├── styles.py            # The app's CSS
+│   └── pages/               # One module per tab, each with render(ctx)
 ├── analysis.ipynb           # Notebook workflow (categorise → review → analyse)
 ├── finance/                 # Core library
 │   ├── auto_parser.py       # Detects file structure of any bank export
