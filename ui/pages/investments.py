@@ -1,0 +1,382 @@
+"""💰 Investments tab."""
+
+from datetime import date
+
+import pandas as pd
+import streamlit as st
+
+from finance.investments import (ASSET_CLASSES, INTEREST_TYPES, get_classification,
+                                 set_classification)
+from finance.processor import _detect_investment_fund
+from finance.valuation import (VALUES_FILE, load_snapshots, save_snapshot, delete_snapshot,
+                               latest_snapshot, compute_returns)
+from ui.cache import (_file_stamp, _cached_donut_specs, _cached_asset_class_value_spec,
+                      _cached_value_donut_spec, _cached_value_timeline_spec,
+                      _cached_allocation_spec)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TAB 3 — INVESTMENTS
+# ══════════════════════════════════════════════════════════════════════════════
+# Allocation over time, as an interactive Vega-Lite chart (see interactive.py).
+# The € / share toggle is the thing a static image could never give you: the
+# same data answers "how much do I hold?" and "is my mix drifting?", and a PNG
+# has to pick one. It lives in a fragment so flipping between them re-renders
+# only this section instead of the whole app.
+@st.fragment
+def _allocation_over_time(filtered_data, data_key, class_key):
+    mode = st.segmented_control(
+        "View", ["Amount (€)", "Share of portfolio"],
+        default="Amount (€)", key="alloc_mode", label_visibility="collapsed",
+    )
+    as_share = mode == "Share of portfolio"
+    spec = _cached_allocation_spec(filtered_data, data_key, class_key, as_share)
+    if spec:
+        st.vega_lite_chart(spec=spec, theme=None, width="stretch")
+        st.caption(
+            "Hover any month for the exact split · click a legend entry to "
+            "isolate an asset class · drag sideways to zoom, double-click to reset."
+        )
+    else:
+        st.caption("No investment data found.")
+
+
+
+# ── Value & returns ───────────────────────────────────────────────────────────
+# Everything else on this tab is derived from transactions, which only ever say
+# how much money went IN. This is the one place the app can learn what the money
+# is now WORTH, and it has to ask: most banks report
+# contributions without a unit quantity attached, so there is no
+# honest way to derive the value automatically. See valuation.py.
+#
+# A fragment because entering values is a fiddly, multi-keystroke interaction
+# and it should not re-run the other six tabs on every edit.
+@st.fragment
+def _value_and_returns(filtered_data, data_key, fund_totals):
+    snaps = load_snapshots()
+    last_month, last_values = latest_snapshot(snaps)
+
+    months_for_entry = sorted({*(snaps or {}), date.today().strftime("%Y-%m")}, reverse=True)
+    c_sel, c_new = st.columns([2, 3])
+    with c_sel:
+        entry_month = st.selectbox(
+            "Valuation month", months_for_entry,
+            index=0, key="val_month",
+            help="Record what each holding was worth at the end of this month.",
+        )
+    with c_new:
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.caption(
+            "Look the figures up in your bank or broker app and type them in. "
+            "Pre-filled with your most recent snapshot, so usually you are only "
+            "correcting the ones that moved."
+        )
+
+    existing = dict(snaps.get(entry_month, {}))
+    seed = existing or last_values
+    rows = [{"Fund": name,
+             "Contributed (€)": round(amount, 2),
+             "Value (€)": round(float(seed.get(name, 0.0)), 2)}
+            for name, amount in fund_totals.items()]
+    if not rows:
+        st.caption("No investment transactions in range.")
+        return
+
+    edited = st.data_editor(
+        pd.DataFrame(rows),
+        hide_index=True, width="stretch", key="val_editor",
+        column_config={
+            "Fund": st.column_config.TextColumn(disabled=True),
+            "Contributed (€)": st.column_config.NumberColumn(
+                disabled=True, format="€%.2f",
+                help="What you paid in — from your transactions."),
+            "Value (€)": st.column_config.NumberColumn(
+                # step MUST be 0.01, not a "nice" increment: Streamlit validates
+                # typed entries against the step, so step=10 silently refuses
+                # anything that isn't a multiple of ten — you simply cannot type
+                # the cents off a real balance.
+                min_value=0.0, step=0.01, format="€%.2f",
+                help="What it is worth now. Leave 0 to omit a holding."),
+        },
+    )
+
+    b1, b2, _ = st.columns([1, 1, 3])
+    with b1:
+        if st.button("💾 Save valuation", width="stretch", key="val_save"):
+            save_snapshot(entry_month,
+                          {r["Fund"]: r["Value (€)"] for _, r in edited.iterrows()})
+            st.success(f"Saved valuation for {entry_month}.")
+            # App-scoped on purpose: the current-value donut in the Allocation
+            # section below reads VALUES_KEY, which is computed at script level
+            # and would not be refreshed by a fragment-only rerun.
+            st.rerun()
+    with b2:
+        if existing and st.button("🗑 Delete", width="stretch", key="val_del"):
+            delete_snapshot(entry_month)
+            st.rerun()
+
+    res = compute_returns(filtered_data, _detect_investment_fund)
+    if not res["month"]:
+        st.info(
+            "No valuation recorded yet. Fill in the **Value (€)** column above and "
+            "save — returns, and the difference between what you put in and what "
+            "it is worth, appear here once there is something to compare against."
+        )
+        return
+
+    tot = res["totals"]
+    st.markdown(
+        f'<div class="section-title">Returns · valued {res["month"]}</div>',
+        unsafe_allow_html=True)
+    r1, r2, r3, r4 = st.columns(4)
+    gain_cls = "positive" if tot["gain"] >= 0 else "negative"
+    # Sign goes OUTSIDE the euro sign: formatting a negative straight into
+    # f"€{gain:,.0f}" yields "€-18,466", which reads as a currency oddity rather
+    # than as a loss.
+    sign = "+" if tot["gain"] >= 0 else "−"
+    with r1:
+        st.markdown(f'<div class="fin-card"><h4>Contributed</h4>'
+                    f'<div class="val neutral">€{tot["contributed"]:,.0f}</div></div>',
+                    unsafe_allow_html=True)
+    with r2:
+        st.markdown(f'<div class="fin-card"><h4>Current value</h4>'
+                    f'<div class="val neutral">€{tot["value"]:,.0f}</div></div>',
+                    unsafe_allow_html=True)
+    with r3:
+        pct = f'{tot["simple_return"]*100:+.1f}%' if tot["simple_return"] is not None else "—"
+        st.markdown(f'<div class="fin-card"><h4>Gain / loss</h4>'
+                    f'<div class="val {gain_cls}">{sign}€{abs(tot["gain"]):,.0f}</div>'
+                    f'<div style="color:#8b949e;font-size:.8rem">{pct} on money in</div></div>',
+                    unsafe_allow_html=True)
+    with r4:
+        x = tot["xirr"]
+        xs = f'{x*100:+.1f}%' if x is not None else "—"
+        xcls = "positive" if (x or 0) >= 0 else "negative"
+        st.markdown(f'<div class="fin-card"><h4>Annualised (XIRR)</h4>'
+                    f'<div class="val {xcls}">{xs}</div>'
+                    f'<div style="color:#8b949e;font-size:.8rem">money-weighted</div></div>',
+                    unsafe_allow_html=True)
+
+    st.caption(
+        "**Gain / loss** divides the total gain by everything you have paid in, as "
+        "though every euro had been invested for the same length of time — it "
+        "hasn't. **XIRR** is the annual rate that makes your actual dated "
+        "contributions balance against today's value, so money added recently is "
+        "not credited with returns it was never there to earn. When the two "
+        "disagree, XIRR is the one to trust."
+    )
+
+    detail = [{
+        "Fund": f["fund"],
+        "Contributed (€)": f["contributed"],
+        "Value (€)": f["value"],
+        "Gain (€)": f["gain"],
+        "Return": (f"{f['simple_return']*100:+.1f}%"
+                   if f["simple_return"] is not None else "—"),
+        "Annualised": (f"{f['xirr']*100:+.1f}%" if f["xirr"] is not None else "—"),
+    } for f in res["funds"] if f["contributed"] or f["value"]]
+    st.dataframe(
+        pd.DataFrame(detail), hide_index=True, width="stretch",
+        column_config={
+            "Contributed (€)": st.column_config.NumberColumn(format="€%.2f"),
+            "Value (€)":       st.column_config.NumberColumn(format="€%.2f"),
+            "Gain (€)":        st.column_config.NumberColumn(format="€%.2f"),
+        },
+    )
+
+    spec = _cached_value_timeline_spec(filtered_data, data_key, _file_stamp(VALUES_FILE))
+    if spec:
+        st.vega_lite_chart(spec=spec, theme=None, width="stretch")
+        st.caption(
+            "The filled area is what you have paid in, known for every month. The "
+            "line is what it was worth, drawn only where you recorded a snapshot — "
+            "gaps are months you didn't measure, not months nothing happened. The "
+            "distance between the two is your gain."
+        )
+
+    unvalued = [f["fund"] for f in res["funds"] if f["contributed"] > 0 and not f["valued"]]
+    if unvalued:
+        st.caption("⚠️ Not valued in this snapshot, so excluded from the totals above: "
+                   + ", ".join(unvalued))
+
+
+def render(ctx):
+    filtered_data = ctx.filtered_data
+    START_MONTH = ctx.start_month
+    END_MONTH = ctx.end_month
+    DATA_KEY = ctx.data_key
+    CLASS_KEY = ctx.class_key
+    VALUES_KEY = ctx.values_key
+    D_MAIN = ctx.d_main
+    if st.session_state["stage"] in ("preview", "categorizing"):
+        st.info("Finish importing on **📥 Add New Month** to see the updated analysis here.")
+    elif not filtered_data:
+        st.info("No data yet. Go to **📥 Add New Month** to import your first file.")
+    else:
+        d = D_MAIN
+        if d.get("total_invested", 0) <= 0:
+            st.info("No investment transactions found in the selected period.")
+        else:
+            period = f"{d['all_months_str'][0]} → {d['all_months_str'][-1]}" if d["all_months_str"] else ""
+            st.markdown('<div class="section-title">Summary · ' + period + '</div>', unsafe_allow_html=True)
+
+            i1, i2, i3 = st.columns(3)
+            with i1:
+                st.markdown(f'''<div class="fin-card"><h4>Total invested</h4><div class="val neutral">€{d["total_invested"]:,.0f}</div></div>''', unsafe_allow_html=True)
+            with i2:
+                n_positions = len(d["fund_names"])
+                st.markdown(f'''<div class="fin-card"><h4>Fund × bank positions</h4><div class="val neutral">{n_positions}</div></div>''', unsafe_allow_html=True)
+            with i3:
+                st.markdown(f'''<div class="fin-card"><h4>% of net worth</h4><div class="val neutral">{d["invested_pct"]:.1f}%</div></div>''', unsafe_allow_html=True)
+
+            st.markdown('<div class="section-title">Value &amp; returns</div>', unsafe_allow_html=True)
+            _value_and_returns(filtered_data, DATA_KEY, d["fund_totals"])
+
+            st.markdown('<div class="section-title">Allocation</div>', unsafe_allow_html=True)
+            st.caption(
+                "Hover any slice for its exact amount and share · click a legend "
+                "entry to pick that holding out of the ring."
+            )
+            _dn = _cached_donut_specs(filtered_data, DATA_KEY, CLASS_KEY,
+                                      START_MONTH, END_MONTH)
+
+            def _title(container, text):
+                container.markdown(f'<div class="chart-title">{text}</div>',
+                                   unsafe_allow_html=True)
+
+            def _donut_panel(key, container, text):
+                spec = _dn.get(key)
+                if spec:
+                    _title(container, text)
+                    container.vega_lite_chart(spec=spec, theme=None, width="stretch")
+
+            # Two rows, read top-to-bottom as one comparison: what you PAID IN
+            # on the first row, what it is WORTH on the second. Keeping fund and
+            # asset class side by side within each row means the two questions
+            # ("which holding?" and "which kind of asset?") are answered on the
+            # same footing at the same moment.
+            _r1c1, _r1c2 = st.columns(2)
+            _donut_panel("fund", _r1c1, "By fund — contributed")
+            _donut_panel("account", _r1c2, "By account — contributed")
+
+            _val_donut = _cached_value_donut_spec(
+                filtered_data, DATA_KEY, VALUES_KEY, START_MONTH, END_MONTH)
+            _ac_value = _cached_asset_class_value_spec(
+                filtered_data, DATA_KEY, CLASS_KEY, VALUES_KEY, START_MONTH, END_MONTH)
+
+            _r2c1, _r2c2 = st.columns(2)
+            if _val_donut:
+                _title(_r2c1, "By fund — current value")
+                _r2c1.vega_lite_chart(spec=_val_donut, theme=None, width="stretch")
+                _r2c1.caption(
+                    "**▲▼ %** is the fund's return on what you paid into it. "
+                    "**↗↘ pp** is how its share of the ring has shifted against "
+                    "the contributions ring above, in percentage points. The two "
+                    "can point opposite ways — a fund can make money and still "
+                    "lose share if the rest grew faster."
+                )
+            else:
+                _r2c1.caption(
+                    "Record a valuation under **Value & returns** above to see "
+                    "the same split weighted by current value."
+                )
+
+            if _ac_value:
+                _title(_r2c2, "By asset class — current value")
+                # Value-weighted once a valuation exists: a contributions-based
+                # split can't move unless you buy something, so it never shows
+                # the drift that actually changes your exposure.
+                _r2c2.vega_lite_chart(spec=_ac_value, theme=None, width="stretch")
+                _r2c2.caption(
+                    "Same two markers, per asset class: **▲▼ %** is the return, "
+                    "**↗↘ pp** the drift in its share of the portfolio. This is "
+                    "the ring that moves as markets move, not only when you buy."
+                )
+            else:
+                _donut_panel("asset_class", _r2c2, "By asset class — contributed")
+                _r2c2.caption(
+                    "Weighted by contributions. Record a valuation under "
+                    "**Value & returns** above and this switches to your real, "
+                    "current asset mix."
+                )
+
+            st.markdown('<div class="section-title">Allocation over time</div>', unsafe_allow_html=True)
+            st.caption(
+                "Shows your complete history, for whichever accounts are selected — "
+                "not affected by the Period filter above, same as the Net Worth tab."
+            )
+            _allocation_over_time(filtered_data, DATA_KEY, CLASS_KEY)
+
+            st.markdown('<div class="section-title">Detail by fund</div>', unsafe_allow_html=True)
+            rows = []
+            for f, acc, ac, it, amt, n, fd, ld in zip(
+                d["fund_names"], d["fund_accounts"], d["fund_asset_classes"], d["fund_interest_types"],
+                d["fund_amounts"], d["fund_txn_counts"], d["fund_first_dates"], d["fund_last_dates"],
+            ):
+                rows.append({
+                    "Fund":            f,
+                    "Bank":            acc,
+                    "Asset class":     ac,
+                    "Interest type":   it or "—",
+                    "Total (€)":       amt,
+                    "% of portfolio":  amt / d["total_invested"] * 100 if d["total_invested"] else 0,
+                    "Contributions":   n,
+                    "First":           fd.strftime("%Y-%m-%d") if fd else "",
+                    "Last":            ld.strftime("%Y-%m-%d") if ld else "",
+                })
+            st.dataframe(
+                pd.DataFrame(rows).style.format({
+                    "Total (€)":      "€{:,.2f}",
+                    "% of portfolio": "{:.1f}%",
+                }),
+                hide_index=True, width="stretch",
+            )
+
+            if "Unspecified" in d["asset_class_totals"]:
+                st.caption(
+                    "ℹ️ **Unspecified** = not classified yet. Use the form below to set it "
+                    "yourself — for a generic bank export (e.g. BBVA's 'Contributions to "
+                    "investment funds', or MyInvestor's automatic portfolio top-ups) the "
+                    "program can't tell Fixed income from Equity on its own."
+                )
+
+            # ── Manual classification ─────────────────────────────────────────
+            st.markdown('<div class="section-title">Classify a fund</div>', unsafe_allow_html=True)
+            st.caption(
+                "Override the auto-detected asset class for a fund (and, for Fixed income, "
+                "its interest type). Saved permanently — applies to all its transactions, "
+                "past and future."
+            )
+            unique_funds = sorted(set(d["fund_names"]))
+            fc1, fc2, fc3, fc4 = st.columns([2, 1.4, 1.2, 0.8])
+            with fc1:
+                sel_fund = st.selectbox("Fund", unique_funds, key="inv_class_fund")
+            cur_default = "Unspecified"
+            for f, ac in zip(d["fund_names"], d["fund_asset_classes"]):
+                if f == sel_fund:
+                    cur_default = ac
+                    break
+            cur_ac, cur_it = get_classification(sel_fund, default_asset_class=cur_default)
+            with fc2:
+                sel_ac = st.selectbox(
+                    "Asset class", ASSET_CLASSES,
+                    index=ASSET_CLASSES.index(cur_ac) if cur_ac in ASSET_CLASSES else 0,
+                    key="inv_class_asset",
+                )
+            with fc3:
+                sel_it = None
+                if sel_ac == "Fixed income":
+                    sel_it = st.selectbox(
+                        "Interest type", INTEREST_TYPES,
+                        index=INTEREST_TYPES.index(cur_it) if cur_it in INTEREST_TYPES else 0,
+                        key="inv_class_interest",
+                    )
+                else:
+                    st.markdown("<br>", unsafe_allow_html=True)
+                    st.caption("(only for Fixed income)")
+            with fc4:
+                st.markdown("<br>", unsafe_allow_html=True)
+                if st.button("💾 Save", width="stretch", key="inv_class_save"):
+                    set_classification(sel_fund, sel_ac, sel_it)
+                    st.success(f"Saved: {sel_fund} → {sel_ac}" + (f" ({sel_it})" if sel_it else ""))
+                    st.rerun()
